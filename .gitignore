@@ -1,0 +1,35 @@
+# Secrets / local config — never commit a real .env
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node / frontend build
+node_modules/
+dist/
+
+# Local databases and uploaded files
+*.db
+*.sqlite3
+uploads/
+backend/uploads/
+
+# Logs
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
