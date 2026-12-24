@@ -182,14 +182,52 @@ in the UI (Settings / AI Agent), not in `.env`. In particular, **autonomy
 defaults to approval-required** and is changed there, deliberately not by an
 environment variable.
 
-## Email provider setup
+## Email provider setup — SMTP or API, your choice
 
-Set `EMAIL_PROVIDER`, fill in that provider's variables, set
-`PUBLIC_BASE_URL` to your real public HTTPS URL, and use the test actions on
-the Integrations page to verify before launching a campaign. Whichever sender
-you use, configure the DNS records in
+Sending works two ways, and you can switch between them at any time in
+**Settings → Sending method** (no restart, applies to campaigns, sequences
+and AI replies immediately):
+
+| Method | How it sends | Credentials in `.env` |
+|---|---|---|
+| **SMTP** | Directly through your mail server/relay | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` |
+| **Brevo API** | HTTPS API call to Brevo | `BREVO_API_KEY` |
+| **Amazon SES API** | HTTPS API call to SES | `SES_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| Console | Test only — logs, never sends | none |
+
+Put credentials for **both** SMTP and an API provider in `.env` if you want
+the option to flip later; a method becomes selectable in Settings only once
+its credentials exist, and the platform refuses to switch to an unconfigured
+method (so a flip can never silently break sending). `EMAIL_PROVIDER` in
+`.env` is just the initial default before anyone changes it in the UI.
+SMTP is the simplest start; an API provider (Brevo/SES) adds
+delivery/bounce/complaint webhooks and usually better deliverability tooling.
+
+Set `PUBLIC_BASE_URL` to your real public HTTPS URL, and use the test
+actions on the Integrations page to verify before launching a campaign.
+Whichever sender you use, configure the DNS records in
 [Deliverability](#deliverability-spf-dkim-dmarc) first — no provider can fix
 a domain with no SPF/DKIM/DMARC.
+
+### Replacing an n8n sheet-sending workflow
+
+If you currently send from n8n (Manual Trigger → Read Sheet → Loop Over
+Items → HTML Template → Send transactional email → Write Sent → Wait),
+each node maps to the platform like this:
+
+| n8n node | Platform equivalent |
+|---|---|
+| Manual Trigger | Launch / schedule a campaign |
+| Read Sheet | Contacts → Import CSV/Excel (export the sheet once), then a segment |
+| Loop Over Items | Campaign recipients + sequence steps (server-side, resumable) |
+| HTML Template (code node) | Campaign step editor with `{{first_name}}`, `{{company}}`, custom fields |
+| Send a transactional email | SMTP **or** Brevo/SES API — Settings → Sending method |
+| Write Sent (sheet update) | Message/recipient status in the database + Analytics (sent/delivered/bounced/replied) |
+| Wait 3 Seconds | Settings → Send rate = 20/minute (same throttle, enforced across campaigns) |
+
+What you gain over the sheet flow: unsubscribe + suppression enforcement,
+bounce/complaint handling, reply detection with the AI agent, and an audit
+trail — none of which a sheet status column can do.
 
 ### SMTP + IMAP
 
@@ -209,8 +247,8 @@ Brevo.
    sandbox accounts can only mail verified addresses.
 2. Create an IAM user with `ses:SendEmail`/`ses:SendRawEmail` permission and
    put its keys in `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; set
-   `SES_REGION` to the region where the identity is verified and
-   `EMAIL_PROVIDER=ses`.
+   `SES_REGION` to the region where the identity is verified, then select
+   **Amazon SES API** in Settings → Sending method.
 3. For delivery/bounce/complaint events: create an SES configuration set that
    publishes those event types to an SNS topic, subscribe the topic to
    `POST {PUBLIC_BASE_URL}/webhooks/ses` (HTTPS), and set
@@ -224,8 +262,9 @@ Brevo.
 
 ### Brevo
 
-Set `EMAIL_PROVIDER=brevo` and `BREVO_API_KEY` (Brevo → SMTP & API → API
-keys), and authenticate your domain in Brevo (it gives you the DKIM/SPF
+Set `BREVO_API_KEY` (Brevo → SMTP & API → API
+keys), select **Brevo API** in Settings → Sending method, and authenticate
+your domain in Brevo (it gives you the DKIM/SPF
 records). Then add a transactional webhook in Brevo pointing at
 `POST {PUBLIC_BASE_URL}/webhooks/brevo` for delivered, hard-bounce,
 soft-bounce, spam-complaint, unsubscribe, opened and clicked events.

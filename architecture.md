@@ -142,8 +142,16 @@ erDiagram
 - `ai_decisions` — message_id, intent, confidence, retrieved_chunk_ids,
   draft_reply, action (`sent|queued_approval|draft|escalated|no_action`),
   model, rationale.
-- `settings` — key/value runtime config (autonomy mode, provider choice,
-  rate limits, sender identity); secrets stay in env, never in DB.
+- `settings` — key/value runtime config (autonomy mode, sending method,
+  rate limits, sender identity); secrets stay in env, never in DB. The
+  sending method (`smtp` | `brevo` API | `ses` API | `console`) is chosen
+  in Settings and overrides the `EMAIL_PROVIDER` env default; switching to
+  a transport whose credentials are absent from env is refused, so a flip
+  can never silently break sending. This replaces the owner's prior n8n
+  flow (Read Sheet → Loop → HTML Template → transactional send → Write
+  Sent → Wait 3s): sheet import, campaign recipients/steps, step editor,
+  SMTP-or-API sender, DB status/analytics, and the per-minute rate limit
+  (20/min = the old 3-second wait) respectively.
 - `audit_logs` — actor (user|ai|system), action, entity, detail JSON, ts.
 - `events` — delivery/bounce/complaint/open/click webhook + tracking events
   feeding analytics (message_id, type, ts, meta).

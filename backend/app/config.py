@@ -42,6 +42,7 @@ class Settings:
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False  # implicit SSL (port 465) instead of STARTTLS
     imap_host: str = ""
     imap_port: int = 993
     imap_user: str = ""
@@ -131,12 +132,13 @@ def get_settings() -> Settings:
         email_provider=os.getenv("EMAIL_PROVIDER", "smtp").strip().lower(),
         smtp_host=os.getenv("SMTP_HOST", ""),
         smtp_port=_int("SMTP_PORT", 587),
-        smtp_user=os.getenv("SMTP_USER", ""),
+        smtp_user=os.getenv("SMTP_USER") or os.getenv("SMTP_USERNAME", ""),
         smtp_password=os.getenv("SMTP_PASSWORD", ""),
         smtp_use_tls=_bool("SMTP_USE_TLS", True),
+        smtp_use_ssl=_bool("SMTP_USE_SSL", False),
         imap_host=os.getenv("IMAP_HOST", ""),
         imap_port=_int("IMAP_PORT", 993),
-        imap_user=os.getenv("IMAP_USER", ""),
+        imap_user=os.getenv("IMAP_USER") or os.getenv("IMAP_USERNAME", ""),
         imap_password=os.getenv("IMAP_PASSWORD", ""),
         imap_use_ssl=_bool("IMAP_USE_SSL", True),
         ses_region=os.getenv("SES_REGION", ""),

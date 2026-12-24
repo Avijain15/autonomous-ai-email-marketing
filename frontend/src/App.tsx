@@ -3407,6 +3407,7 @@ function SettingsPage({ user, canWrite, isAdmin }: { user: User; canWrite: boole
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
+    email_provider: 'smtp',
     sender_name: '',
     sender_email: '',
     send_rate_per_minute: 60,
@@ -3430,6 +3431,7 @@ function SettingsPage({ user, canWrite, isAdmin }: { user: User; canWrite: boole
       const s = await api.getSettings();
       setSettings(s ?? {});
       setForm({
+        email_provider: s?.email_provider ?? 'smtp',
         sender_name: s?.sender_name ?? '',
         sender_email: s?.sender_email ?? '',
         send_rate_per_minute: typeof s?.send_rate_per_minute === 'number' ? s.send_rate_per_minute : 60,
@@ -3465,6 +3467,7 @@ function SettingsPage({ user, canWrite, isAdmin }: { user: User; canWrite: boole
     setSaving(true);
     try {
       const updated = await api.updateSettings({
+        email_provider: form.email_provider,
         sender_name: form.sender_name.trim() || null,
         sender_email: form.sender_email.trim() || null,
         send_rate_per_minute: Math.max(1, Math.floor(form.send_rate_per_minute) || 1),
@@ -3473,6 +3476,9 @@ function SettingsPage({ user, canWrite, isAdmin }: { user: User; canWrite: boole
         confidence_threshold: form.confidence_threshold,
       });
       setSettings(updated ?? { ...settings, ...form });
+      if (updated?.email_provider) {
+        setForm((f) => ({ ...f, email_provider: updated.email_provider ?? f.email_provider }));
+      }
       toast('success', 'Settings saved.');
     } catch (err) {
       toast('error', errorMessage(err));
@@ -3549,15 +3555,47 @@ function SettingsPage({ user, canWrite, isAdmin }: { user: User; canWrite: boole
           <h2 className="font-semibold text-slate-900">Sending &amp; AI</h2>
           {settings && (
             <p className="mt-1 text-sm text-slate-500">
-              Email provider: <span className="font-medium text-slate-700">{titleCase(settings.email_provider)}</span>
+              Sending via: <span className="font-medium text-slate-700">
+                {settings.email_providers?.find((p) => p.active)?.label ?? titleCase(settings.email_provider)}
+              </span>
               {' · '}AI provider: <span className="font-medium text-slate-700">{titleCase(settings.ai_provider)}</span>
-              <span className="text-slate-400"> (set via server environment)</span>
+              <span className="text-slate-400"> (credentials live in the server .env)</span>
             </p>
           )}
           {loading ? (
             <SkeletonRows rows={4} />
           ) : (
             <div className="mt-4 space-y-3">
+              <div>
+                <label className={labelCls} htmlFor="set-email-provider">Sending method — SMTP or API</label>
+                <select
+                  id="set-email-provider"
+                  className={inputCls}
+                  value={form.email_provider}
+                  disabled={!isAdmin}
+                  onChange={(e) => setForm({ ...form, email_provider: e.target.value })}
+                >
+                  {(settings?.email_providers ?? [
+                    { key: 'smtp', label: 'SMTP', transport: 'smtp', configured: true, active: true, hint: '' },
+                    { key: 'brevo', label: 'Brevo API', transport: 'api', configured: false, active: false, hint: '' },
+                    { key: 'ses', label: 'Amazon SES API', transport: 'api', configured: false, active: false, hint: '' },
+                    { key: 'console', label: 'Console (test only)', transport: 'test', configured: true, active: false, hint: '' },
+                  ]).map((p) => (
+                    <option key={p.key} value={p.key} disabled={!p.configured && !p.active}>
+                      {p.label}{p.transport === 'api' ? ' — API call' : ''}{p.configured ? '' : ' (not configured)'}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-slate-500">
+                  SMTP sends through your mail server; Brevo/SES send via their HTTP API.
+                  A method can be selected only after its credentials are set in the server .env
+                  {settings?.email_providers?.some((p) => !p.configured)
+                    ? ` — missing: ${settings.email_providers.filter((p) => !p.configured).map((p) => `${p.label} (${p.hint})`).join('; ')}`
+                    : ''}.
+                  Applies to campaigns, sequences and AI replies immediately after saving.
+                </p>
+                {!isAdmin && <p className="mt-1 text-xs text-slate-500">Admins only.</p>}
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className={labelCls} htmlFor="set-sender-name">Sender name</label>

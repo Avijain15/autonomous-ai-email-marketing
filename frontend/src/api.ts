@@ -411,6 +411,15 @@ export interface Integration {
   detail?: string | null;
 }
 
+export interface EmailProviderStatus {
+  key: string;
+  label: string;
+  transport: 'smtp' | 'api' | 'test' | string;
+  configured: boolean;
+  active: boolean;
+  hint: string;
+}
+
 export interface AppSettings {
   sender_name?: string | null;
   sender_email?: string | null;
@@ -419,6 +428,7 @@ export interface AppSettings {
   autonomy_mode?: string | null;
   confidence_threshold?: number | null;
   email_provider?: string | null;
+  email_providers?: EmailProviderStatus[] | null;
   ai_provider?: string | null;
 }
 

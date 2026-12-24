@@ -164,6 +164,17 @@ try:
     check("openai test graceful when unconfigured", r.status_code == 200 and r.json().get("ok") is False, r.text[:200])
     agent = c.get("/api/v1/agent/settings", headers=H).json(); print("agent settings:", agent)
     check("autonomy default approval", agent.get("autonomy_mode") == "approval", str(agent))
+    # SMTP vs API sending-method switch: unconfigured API refused, console ok.
+    r = c.put("/api/v1/settings", headers=H, json={"email_provider": "brevo"})
+    check("switch to unconfigured Brevo API refused", r.status_code == 422, r.text)
+    r = c.put("/api/v1/settings", headers=H, json={"email_provider": "console"})
+    check("sending method selectable in settings",
+          r.status_code == 200 and r.json().get("email_provider") == "console", r.text)
+    provs = {p["key"]: p for p in r.json().get("email_providers", [])}
+    check("smtp + api transports listed",
+          provs.get("smtp", {}).get("transport") == "smtp"
+          and provs.get("brevo", {}).get("transport") == "api"
+          and provs.get("ses", {}).get("transport") == "api", str(provs))
 finally:
     proc.send_signal(signal.SIGTERM)
     try: out, _ = proc.communicate(timeout=10)

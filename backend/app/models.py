@@ -405,6 +405,7 @@ class AgentSettingsIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
+    email_provider: Optional[str] = None  # smtp | brevo | ses | console
     sender_name: Optional[str] = None
     sender_email: Optional[str] = None
     send_rate_per_minute: Optional[int] = None

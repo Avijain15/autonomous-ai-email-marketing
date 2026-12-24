@@ -580,3 +580,68 @@ def test_idempotent_send_message(db):
         from_email="hello@example.com", idempotency_key="key-1")
     assert first.id == second.id
     assert db.scalar(select(func.count(Message.id))) == 1
+
+
+# ------------------------------------------------- SMTP vs API sending switch
+
+def test_email_provider_switch_requires_configuration(client, admin, monkeypatch):
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    # Unconfigured API transport is refused, with the env hint.
+    resp = client.put("/api/v1/settings", headers=admin,
+                      json={"email_provider": "brevo"})
+    assert resp.status_code == 422
+    assert "BREVO_API_KEY" in resp.json()["detail"]
+    # Unknown transport is refused too.
+    resp = client.put("/api/v1/settings", headers=admin,
+                      json={"email_provider": "pigeon"})
+    assert resp.status_code == 422
+    # Settings list every transport with configured/active flags.
+    data = client.get("/api/v1/settings", headers=admin).json()
+    by_key = {p["key"]: p for p in data["email_providers"]}
+    assert by_key["smtp"]["transport"] == "smtp"
+    assert by_key["brevo"]["transport"] == "api"
+    assert by_key["ses"]["transport"] == "api"
+    assert by_key["console"]["active"] is True  # env default in tests
+
+
+def test_switch_smtp_to_api_and_send_uses_api(client, admin, db, monkeypatch):
+    calls = []
+
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"messageId": "brevo-123"}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append((url, json, headers))
+        return FakeResp()
+
+    monkeypatch.setenv("BREVO_API_KEY", "test-key")
+    monkeypatch.setattr(services.httpx, "post", fake_post)
+    resp = client.put("/api/v1/settings", headers=admin,
+                      json={"email_provider": "brevo"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["email_provider"] == "brevo"
+    assert services.email_provider(db) == "brevo"
+
+    message = services.send_message(
+        db, to_email="lead@example.com", subject="Hi", body_text="hello",
+        body_html="<p>hello</p>", from_email="hello@example.com")
+    assert message.status == "sent"
+    assert message.provider_message_id == "brevo-123"
+    assert calls and calls[0][0] == "https://api.brevo.com/v3/smtp/email"
+    assert calls[0][2]["api-key"] == "test-key"
+
+    # Switching back to SMTP is allowed once SMTP is configured...
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    resp = client.put("/api/v1/settings", headers=admin,
+                      json={"email_provider": "smtp"})
+    assert resp.status_code == 200
+    assert services.email_provider(db) == "smtp"
+    # ...and integrations report the active transport.
+    items = client.get("/api/v1/integrations", headers=admin).json()
+    assert items["email_provider"] == "smtp"
+    assert {i["key"]: i for i in items["items"]}["smtp"]["active"] is True

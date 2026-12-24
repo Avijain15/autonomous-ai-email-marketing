@@ -1199,17 +1199,17 @@ def analytics(days: int = 30, db: Session = Depends(get_db),
     return services.analytics(db, days=max(1, min(days, 365)))
 
 
-def _integration_status() -> list[dict]:
+def _integration_status(db: Session | None = None) -> list[dict]:
     cfg = get_settings()
     items = [
         ("smtp", "SMTP (sending)", bool(cfg.smtp_host),
-         "Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD."),
+         "Set SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD."),
         ("imap", "IMAP (receiving)", bool(cfg.imap_host and cfg.imap_user),
          "Set IMAP_HOST, IMAP_USER, IMAP_PASSWORD."),
-        ("ses", "Amazon SES", bool(cfg.ses_region),
-         "Set SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, EMAIL_PROVIDER=ses."),
-        ("brevo", "Brevo", bool(cfg.brevo_api_key),
-         "Set BREVO_API_KEY and EMAIL_PROVIDER=brevo."),
+        ("ses", "Amazon SES API", bool(cfg.ses_region),
+         "Set SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, then select it in Settings."),
+        ("brevo", "Brevo API", bool(cfg.brevo_api_key),
+         "Set BREVO_API_KEY, then select it in Settings."),
         ("openai", "OpenAI", bool(cfg.openai_api_key),
          "Set OPENAI_API_KEY (and AI_PROVIDER=openai)."),
         ("gemini", "Google Gemini", bool(cfg.gemini_api_key),
@@ -1218,20 +1218,25 @@ def _integration_status() -> list[dict]:
          bool(cfg.zoho_client_id and cfg.zoho_client_secret and cfg.zoho_refresh_token),
          "Set ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN."),
     ]
+    active = services.email_provider(db) if db is not None else cfg.email_provider
     result = []
     for key, name, configured, hint in items:
         detail = "Configured via environment." if configured else hint
-        if key == "smtp" and cfg.email_provider == "console":
-            detail = "EMAIL_PROVIDER=console (local test mode; no real email is sent)."
+        if key == active and key in services.EMAIL_PROVIDERS:
+            detail += " Currently selected as the sending method (Settings)."
         result.append({"key": key, "name": name, "configured": configured,
                        "status": "configured" if configured else "not_configured",
+                       "active": key == active,
                        "detail": detail})
     return result
 
 
 @app.get("/api/v1/integrations")
-def integrations(_: User = Depends(get_current_user)):
-    return {"items": _integration_status()}
+def integrations(db: Session = Depends(get_db),
+                 _: User = Depends(get_current_user)):
+    return {"items": _integration_status(db),
+            "email_provider": services.email_provider(db),
+            "email_providers": services.email_providers_status(db)}
 
 
 @app.post("/api/v1/integrations/zoho/sync")
@@ -1246,7 +1251,7 @@ def zoho_sync(db: Session = Depends(get_db), actor: User = Depends(require_membe
 def test_integration(key: str, db: Session = Depends(get_db),
                      _: User = Depends(require_member)):
     cfg = get_settings()
-    status = {i["key"]: i for i in _integration_status()}
+    status = {i["key"]: i for i in _integration_status(db)}
     if key not in status:
         raise HTTPException(404, "Unknown integration")
     if not status[key]["configured"]:
@@ -1255,8 +1260,9 @@ def test_integration(key: str, db: Session = Depends(get_db),
         if key == "smtp":
             import smtplib
 
-            with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
-                if cfg.smtp_use_tls:
+            smtp_cls = smtplib.SMTP_SSL if cfg.smtp_use_ssl else smtplib.SMTP
+            with smtp_cls(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
+                if cfg.smtp_use_tls and not cfg.smtp_use_ssl:
                     server.starttls()
                 if cfg.smtp_user:
                     server.login(cfg.smtp_user, cfg.smtp_password)
@@ -1322,7 +1328,8 @@ def get_settings_endpoint(db: Session = Depends(get_db),
         "tracking_enabled": services.tracking_enabled(db),
         "autonomy_mode": services.autonomy_mode(db),
         "confidence_threshold": services.confidence_threshold(db),
-        "email_provider": cfg.email_provider,
+        "email_provider": services.email_provider(db),
+        "email_providers": services.email_providers_status(db),
         "ai_provider": cfg.resolved_ai_provider,
     }
 
@@ -1335,6 +1342,19 @@ def update_settings(body: SettingsIn, db: Session = Depends(get_db),
         raise HTTPException(422, "Invalid autonomy_mode")
     if data.get("sender_email") and not services.valid_email(data["sender_email"]):
         raise HTTPException(422, "Invalid sender_email")
+    if data.get("email_provider"):
+        provider = str(data["email_provider"]).strip().lower()
+        if provider not in services.EMAIL_PROVIDERS:
+            raise HTTPException(
+                422, "Invalid email_provider (use smtp, brevo, ses or console)")
+        if not services.provider_configured(provider):
+            # Refuse to switch sending to an unconfigured transport: every
+            # send would fail until its credentials exist in .env.
+            raise HTTPException(
+                422,
+                f"{services.EMAIL_PROVIDERS[provider]['label']} is not "
+                f"configured yet. {services.EMAIL_PROVIDERS[provider]['hint']}")
+        data["email_provider"] = provider
     for key, value in data.items():
         if key == "tracking_enabled":
             value = "true" if value else "false"

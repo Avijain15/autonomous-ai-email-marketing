@@ -50,6 +50,19 @@ logger = logging.getLogger(__name__)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CONSENT_STATUSES = {"subscribed", "unsubscribed", "pending"}
 AUTONOMY_MODES = {"automatic", "approval", "draft"}
+# Sending transports the user can switch between at runtime (Settings UI).
+# "smtp" = direct SMTP; "brevo"/"ses" = provider HTTP API calls;
+# "console" = local test mode (logs instead of sending).
+EMAIL_PROVIDERS = {
+    "smtp": {"label": "SMTP", "transport": "smtp",
+             "hint": "Set SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD in .env."},
+    "brevo": {"label": "Brevo API", "transport": "api",
+              "hint": "Set BREVO_API_KEY in .env."},
+    "ses": {"label": "Amazon SES API", "transport": "api",
+            "hint": "Set SES_REGION and AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY in .env."},
+    "console": {"label": "Console (test only)", "transport": "test",
+                "hint": "No credentials needed; messages are logged, not sent."},
+}
 STEP_CONDITIONS = {"always", "no_reply", "opened", "not_opened", "clicked"}
 
 DEFAULT_SETTINGS = {
@@ -59,6 +72,7 @@ DEFAULT_SETTINGS = {
     "sender_email": "",
     "send_rate_per_minute": "",  # empty -> env SEND_RATE_PER_MINUTE
     "tracking_enabled": "true",
+    "email_provider": "",  # empty -> env EMAIL_PROVIDER (default smtp)
 }
 
 
@@ -112,6 +126,35 @@ def send_rate_per_minute(db: Session) -> int:
         return int(raw) if raw else get_settings().send_rate_per_minute
     except ValueError:
         return get_settings().send_rate_per_minute
+
+
+def email_provider(db: Session) -> str:
+    """Active sending transport: Settings-UI choice wins over env default."""
+    chosen = get_setting(db, "email_provider", "").strip().lower()
+    if chosen in EMAIL_PROVIDERS:
+        return chosen
+    env = get_settings().email_provider
+    return env if env in EMAIL_PROVIDERS else "smtp"
+
+
+def provider_configured(provider: str) -> bool:
+    cfg = get_settings()
+    return {
+        "smtp": bool(cfg.smtp_host),
+        "brevo": bool(cfg.brevo_api_key),
+        "ses": bool(cfg.ses_region),
+        "console": True,
+    }.get(provider, False)
+
+
+def email_providers_status(db: Session) -> list[dict]:
+    active = email_provider(db)
+    return [
+        {"key": key, "label": meta["label"], "transport": meta["transport"],
+         "configured": provider_configured(key), "active": key == active,
+         "hint": meta["hint"]}
+        for key, meta in EMAIL_PROVIDERS.items()
+    ]
 
 
 def tracking_enabled(db: Session) -> bool:
@@ -393,11 +436,12 @@ def _build_mime(message: Message, from_name: str) -> EmailMessage:
     return mime
 
 
-def deliver(message: Message, from_name: str = "") -> str:
-    """Deliver via configured provider; returns provider message id.
-    Raises SendError with a human-readable detail on failure."""
+def deliver(message: Message, from_name: str = "",
+            provider: Optional[str] = None) -> str:
+    """Deliver via the selected transport (SMTP or provider API call);
+    returns provider message id. Raises SendError on failure."""
     cfg = get_settings()
-    provider = cfg.email_provider
+    provider = (provider or cfg.email_provider).strip().lower()
     if not message.provider_message_id:
         message.provider_message_id = _message_id_header(message.from_email)
 
@@ -414,8 +458,9 @@ def deliver(message: Message, from_name: str = "") -> str:
             )
         mime = _build_mime(message, from_name)
         try:
-            with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=30) as server:
-                if cfg.smtp_use_tls:
+            smtp_cls = smtplib.SMTP_SSL if cfg.smtp_use_ssl else smtplib.SMTP
+            with smtp_cls(cfg.smtp_host, cfg.smtp_port, timeout=30) as server:
+                if cfg.smtp_use_tls and not cfg.smtp_use_ssl:
                     server.starttls()
                 if cfg.smtp_user:
                     server.login(cfg.smtp_user, cfg.smtp_password)
@@ -587,7 +632,8 @@ def send_message(
         append_unsubscribe_footer(message)
     apply_tracking(db, message)
     try:
-        provider_id = deliver(message, from_name=from_name)
+        provider_id = deliver(message, from_name=from_name,
+                              provider=email_provider(db))
         message.provider_message_id = provider_id
         message.status = "sent"
         message.error = None
