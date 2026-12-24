@@ -88,11 +88,11 @@ def test_contact_invalid_email(client, admin):
 
 
 def test_contact_import_csv_report(client, admin):
-    make_contact(client, admin, email="existing@example.com")
+    make_contact(client, admin, email="existing@acme.com")
     csv_content = (
         "email,name,company,tags,consent_status,city\n"
-        "new1@example.com,New One,Co A,leads;vip,subscribed,Pune\n"
-        "existing@example.com,Existing Updated,Co B,leads,subscribed,Goa\n"
+        "new1@acme.com,New One,Co A,leads;vip,subscribed,Pune\n"
+        "existing@acme.com,Existing Updated,Co B,leads,subscribed,Goa\n"
         "bad-email,Bad,Co C,,subscribed,X\n"
         ",No Email,Co D,,subscribed,Y\n"
     )
@@ -645,3 +645,84 @@ def test_switch_smtp_to_api_and_send_uses_api(client, admin, db, monkeypatch):
     items = client.get("/api/v1/integrations", headers=admin).json()
     assert items["email_provider"] == "smtp"
     assert {i["key"]: i for i in items["items"]}["smtp"]["active"] is True
+
+
+# ------------------------------------------- personal / pseudo import filter
+
+def test_classify_email_categories():
+    cases = {
+        "priya.sharma@acme.com": "ok",
+        "info@acme.com": "ok",          # role account: intended B2B contact
+        "sales@acme.co.in": "ok",
+        "priya@yahoo.in": "personal",
+        "rahul@outlook.com": "personal",
+        "someone@gmail.com": "personal",
+        "someone@hotmail.co.uk": "personal",
+        "someone@yahoo.fr": "personal",  # provider label, any TLD
+        "someone@rediffmail.com": "personal",
+        "someone@mailinator.com": "disposable",
+        "someone@yopmail.com": "disposable",
+        "test@acme.com": "pseudo",
+        "fake@acme.com": "pseudo",
+        "asdf@acme.com": "pseudo",
+        "noreply@acme.com": "pseudo",
+        "john@example.com": "pseudo",
+        "john@gmial.com": "pseudo",      # typo domain
+        "aaaa@acme.com": "pseudo",
+        "12345@acme.com": "pseudo",
+    }
+    for email, expected in cases.items():
+        category, reason = services.classify_email(email)
+        assert category == expected, (email, category, reason)
+
+
+def test_import_filters_personal_and_pseudo_by_default(client, admin):
+    csv_content = (
+        "email,name,company\n"
+        "priya@acme.com,Priya,Acme\n"
+        "priya@yahoo.in,Priya Personal,\n"
+        "rahul@outlook.com,Rahul Personal,\n"
+        "test@acme.com,Test,Acme\n"
+        "x@mailinator.com,Disposable,\n"
+        "info@acme.com,Info,Acme\n"
+    )
+    resp = client.post(
+        "/api/v1/contacts/import", headers=admin,
+        files={"file": ("contacts.csv", io.BytesIO(csv_content.encode()), "text/csv")})
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    assert report["added"] == 2  # priya@acme.com + info@acme.com
+    assert report["filtered"] == 4
+    assert report["filtered_personal"] == 2
+    assert report["filtered_pseudo"] == 2
+    reasons = {r["email"]: r["category"] for r in report["filtered_rows"]}
+    assert reasons["priya@yahoo.in"] == "personal"
+    assert reasons["test@acme.com"] == "pseudo"
+    listing = client.get("/api/v1/contacts?page_size=100", headers=admin).json()
+    emails = {c["email"] for c in listing["items"]}
+    assert emails == {"priya@acme.com", "info@acme.com"}
+
+
+def test_import_filter_toggles_off_imports_everything(client, admin):
+    csv_content = (
+        "email,name\n"
+        "priya@yahoo.in,Priya\n"
+        "test@acme.com,Test\n"
+    )
+    resp = client.post(
+        "/api/v1/contacts/import", headers=admin,
+        data={"filter_personal": "false", "filter_pseudo": "false"},
+        files={"file": ("contacts.csv", io.BytesIO(csv_content.encode()), "text/csv")})
+    report = resp.json()
+    assert report["added"] == 2
+    assert report["filtered"] == 0
+    # Personal-only filtering keeps pseudo rows, and vice versa.
+    resp = client.post(
+        "/api/v1/contacts/import", headers=admin,
+        data={"filter_personal": "true", "filter_pseudo": "false"},
+        files={"file": ("c2.csv", io.BytesIO(
+            b"email\nnew@yahoo.com\nfake@acme.com\n"), "text/csv")})
+    report = resp.json()
+    assert report["filtered_personal"] == 1
+    assert report["filtered_pseudo"] == 0
+    assert report["added"] == 1  # fake@acme.com imported (pseudo filter off)

@@ -241,6 +241,10 @@ export interface ImportReport {
   updated?: number | null;
   skipped?: number | null;
   invalid?: number | null;
+  filtered?: number | null;
+  filtered_personal?: number | null;
+  filtered_pseudo?: number | null;
+  filtered_rows?: { row?: number; email?: string; category?: string; reason?: string }[] | null;
   errors?: { row?: number | string; error?: string }[] | null;
 }
 
@@ -467,9 +471,11 @@ export const api = {
   unsubscribeContact: (id: number | string) => post(`/contacts/${id}/unsubscribe`),
   resubscribeContact: (id: number | string) => post(`/contacts/${id}/resubscribe`),
   convertContact: (id: number | string) => post(`/contacts/${id}/convert`),
-  importContacts: (file: File) => {
+  importContacts: (file: File, opts?: { filterPersonal?: boolean; filterPseudo?: boolean }) => {
     const fd = new FormData();
     fd.append('file', file);
+    fd.append('filter_personal', String(opts?.filterPersonal ?? true));
+    fd.append('filter_pseudo', String(opts?.filterPseudo ?? true));
     return request<ImportReport>('/contacts/import', { method: 'POST', body: fd });
   },
   exportContacts: async (): Promise<Blob> => {

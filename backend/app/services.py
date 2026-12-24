@@ -177,6 +177,109 @@ def valid_email(email: str) -> bool:
     return bool(EMAIL_RE.match(normalize_email(email)))
 
 
+# ---------------------------------------------------------------------------
+# Email quality filter (import): personal/free, disposable, pseudo addresses
+# ---------------------------------------------------------------------------
+# Free/personal mailbox providers. A B2B list full of these is usually
+# scraped or low-intent; the import filter can drop them (toggleable).
+PERSONAL_EMAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.in", "yahoo.co.in",
+    "yahoo.co.uk", "yahoo.ca", "yahoo.com.au", "ymail.com", "rocketmail.com",
+    "outlook.com", "outlook.in", "hotmail.com", "hotmail.in", "hotmail.co.uk",
+    "live.com", "live.in", "msn.com", "icloud.com", "me.com", "mac.com",
+    "aol.com", "protonmail.com", "proton.me", "pm.me", "zoho.com",
+    "rediffmail.com", "yandex.com", "yandex.ru", "mail.com", "gmx.com",
+    "gmx.net", "gmx.de", "web.de", "t-online.de", "fastmail.com",
+    "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com", "sina.com",
+    "naver.com", "daum.net", "seznam.cz", "wp.pl", "o2.pl", "interia.pl",
+    "orange.fr", "free.fr", "laposte.net", "libero.it", "virgilio.it",
+    "terra.com.br", "bol.com.br", "uol.com.br", "163.net", "yeah.net",
+    "inbox.com", "hushmail.com", "mail.ru", "bk.ru", "list.ru",
+    "rediff.com", "indiatimes.com", "sify.com", "vsnl.net", "airtelmail.in",
+}
+# Any TLD variant of these provider labels counts as personal
+# (yahoo.fr, hotmail.de, outlook.com.br, ...).
+PERSONAL_DOMAIN_LABELS = {"yahoo", "hotmail", "outlook", "live", "gmail",
+                          "googlemail", "icloud", "rediffmail", "protonmail"}
+
+DISPOSABLE_EMAIL_DOMAINS = {
+    "mailinator.com", "guerrillamail.com", "guerrillamail.net",
+    "10minutemail.com", "10minutemail.net", "tempmail.com", "temp-mail.org",
+    "throwawaymail.com", "yopmail.com", "yopmail.net", "sharklasers.com",
+    "getnada.com", "maildrop.cc", "dispostable.com", "fakeinbox.com",
+    "trashmail.com", "trashmail.net", "mohmal.com", "emailondeck.com",
+    "minuteinbox.com", "tempinbox.com", "burnermail.io", "mailnesia.com",
+    "spamgourmet.com", "mytemp.email", "tempmailo.com", "mailcatch.com",
+    "inboxkitten.com", "getairmail.com", "fakemail.net", "tempr.email",
+    "discard.email", "mail-temp.com", "tmpmail.org", "tmpmail.net",
+    "luxusmail.org", "vomoto.com", "33mail.com", "anonaddy.me",
+}
+
+# Placeholder / pseudo domains and local parts seen in scraped sheets.
+PSEUDO_DOMAINS = {
+    "example.com", "example.org", "example.net", "example.in", "test.com",
+    "test.org", "testing.com", "sample.com", "demo.com", "fake.com",
+    "invalid.com", "domain.com", "yourdomain.com", "yourcompany.com",
+    "localhost", "localdomain", "asdf.com",
+    "none.com", "na.com", "null.com", "placeholder.com",
+}
+# Common typos of real providers — almost always a bad address.
+TYPO_DOMAINS = {
+    "gmial.com", "gamil.com", "gmai.com", "gmail.co", "gmail.con",
+    "gmail.cm", "gnail.com", "gmaill.com", "yahooo.com", "yaho.com",
+    "yahoo.con", "outlok.com", "outlook.con", "hotmial.com", "hotmal.com",
+    "hotmail.con", "iclod.com", "redifmail.com", "rediffmal.com",
+}
+PSEUDO_LOCAL_PARTS = {
+    "test", "testing", "test123", "fake", "dummy", "sample", "demo",
+    "example", "placeholder", "asdf", "asdfg", "qwerty", "abc", "abcd",
+    "xyz", "aaa", "bbb", "xxx", "user", "username", "yourname", "name",
+    "firstname", "lastname", "firstname.lastname", "first.last", "email",
+    "mail", "noreply", "no-reply", "no_reply", "donotreply", "do-not-reply",
+    "none", "na", "n/a", "null", "unknown", "anonymous", "temp", "temporary",
+    "random", "someone", "anyone",
+}
+_KEYBOARD_RUNS = ("qwerty", "asdfgh", "zxcvbn", "123456", "abcdef", "qazwsx")
+
+
+def classify_email(email: str) -> tuple[str, str]:
+    """Classify an address for import filtering.
+
+    Returns (category, reason): category is "ok", "personal" (free mailbox
+    provider like Yahoo/Outlook/Gmail), "disposable" (throwaway domain) or
+    "pseudo" (placeholder/fake-looking address). Role accounts
+    (info@, sales@, support@) are "ok" — often the intended B2B contact.
+    """
+    email = normalize_email(email)
+    if "@" not in email:
+        return "pseudo", "not an email address"
+    local, _, domain = email.partition("@")
+    local_base = local.split("+")[0]
+    labels = domain.split(".")
+    if domain in DISPOSABLE_EMAIL_DOMAINS:
+        return "disposable", f"disposable domain {domain}"
+    if domain in PSEUDO_DOMAINS or labels[0] in {"example", "test", "sample",
+                                                 "demo", "fake", "invalid"} \
+            or domain.endswith((".invalid", ".local", ".test", ".example")):
+        return "pseudo", f"placeholder domain {domain}"
+    if domain in TYPO_DOMAINS:
+        return "pseudo", f"likely typo domain {domain}"
+    if domain in PERSONAL_EMAIL_DOMAINS or labels[0] in PERSONAL_DOMAIN_LABELS:
+        return "personal", f"personal/free domain {domain}"
+    if local_base in PSEUDO_LOCAL_PARTS:
+        return "pseudo", f"placeholder local part '{local_base}'"
+    compact = re.sub(r"[^a-z0-9]", "", local_base)
+    if len(compact) <= 1 or compact.isdigit():
+        return "pseudo", "local part too short/numeric"
+    if len(set(compact)) == 1 and len(compact) >= 3:
+        return "pseudo", "repeated-character local part"
+    if any(run in compact for run in _KEYBOARD_RUNS):
+        return "pseudo", "keyboard-sequence local part"
+    if compact == labels[0] and len(compact) >= 4:
+        return "pseudo", "local part equals domain"
+    return "ok", ""
+
+
 def is_suppressed(db: Session, email: str) -> bool:
     return (
         db.scalar(select(Suppression).where(Suppression.email == normalize_email(email)))
@@ -1228,10 +1331,19 @@ def perform_unsubscribe(db: Session, email: str, actor: str = "system") -> None:
 KNOWN_IMPORT_COLUMNS = {"email", "name", "company", "phone", "tags", "consent_status"}
 
 
-def import_contacts(db: Session, filename: str, content: bytes) -> dict:
+def import_contacts(db: Session, filename: str, content: bytes,
+                    filter_personal: bool = True,
+                    filter_pseudo: bool = True) -> dict:
     """CSV/XLSX import. Dedupe by normalized email (update existing),
     validate format, extra columns -> custom_fields. Suppressed addresses
-    are imported but stay suppressed (suppression list is separate)."""
+    are imported but stay suppressed (suppression list is separate).
+
+    Quality filter (both on by default, toggleable per import):
+    filter_personal drops free-mailbox domains (Yahoo, Outlook, Gmail...);
+    filter_pseudo drops disposable domains and pseudo/placeholder
+    addresses (test@, fake@, example.com, typo domains...). Filtered rows
+    are counted with reasons in the report — never silently dropped, and
+    an existing contact is never deleted by a filtered row."""
     rows: list[dict] = []
     if filename.lower().endswith((".xlsx", ".xls")):
         from openpyxl import load_workbook
@@ -1250,7 +1362,9 @@ def import_contacts(db: Session, filename: str, content: bytes) -> dict:
             rows.append({(k or "").strip().lower(): (v or "") for k, v in raw.items() if k})
 
     added = updated = skipped = invalid = 0
+    filtered = filtered_personal = filtered_pseudo = 0
     errors: list[dict] = []
+    filtered_rows: list[dict] = []
     for idx, row in enumerate(rows):
         row_no = idx + 2  # header is row 1
         email = normalize_email(str(row.get("email", "")))
@@ -1260,6 +1374,18 @@ def import_contacts(db: Session, filename: str, content: bytes) -> dict:
         if not valid_email(email):
             invalid += 1
             errors.append({"row": row_no, "error": f"Invalid email: {email}"})
+            continue
+        category, reason = classify_email(email)
+        if (category == "personal" and filter_personal) or (
+                category in {"pseudo", "disposable"} and filter_pseudo):
+            filtered += 1
+            if category == "personal":
+                filtered_personal += 1
+            else:
+                filtered_pseudo += 1
+            if len(filtered_rows) < 100:
+                filtered_rows.append({"row": row_no, "email": email,
+                                      "category": category, "reason": reason})
             continue
         tags = [t.strip() for t in re.split(r"[;,]", str(row.get("tags", ""))) if t.strip()]
         consent = str(row.get("consent_status", "")).strip().lower()
@@ -1299,11 +1425,19 @@ def import_contacts(db: Session, filename: str, content: bytes) -> dict:
             updated += 1
         db.flush()
     db.commit()
+    report = {"added": added, "updated": updated, "skipped": skipped,
+              "invalid": invalid, "errors": errors,
+              "filtered": filtered, "filtered_personal": filtered_personal,
+              "filtered_pseudo": filtered_pseudo,
+              "filtered_rows": filtered_rows,
+              "filter_personal": filter_personal,
+              "filter_pseudo": filter_pseudo}
     audit(db, "system", "contacts_import", "contacts",
-          {"added": added, "updated": updated, "invalid": invalid, "skipped": skipped})
+          {k: report[k] for k in ("added", "updated", "invalid", "skipped",
+                                  "filtered", "filtered_personal",
+                                  "filtered_pseudo")})
     db.commit()
-    return {"added": added, "updated": updated, "skipped": skipped,
-            "invalid": invalid, "errors": errors}
+    return report
 
 
 def export_contacts_csv(db: Session) -> str:

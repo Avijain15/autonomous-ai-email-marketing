@@ -53,25 +53,31 @@ try:
 
     # Import: duplicates, invalid, unsubscribed, tags
     csv_data = ("email,name,company,tags,consent_status\n"
-        "alice@example.com,Alice A,Acme,vip,subscribed\n"
-        "bob@example.com,Bob B,Beta Corp,vip,subscribed\n"
-        "carol@example.com,Carol C,Core,newsletter,unsubscribed\n"
-        "alice@example.com,Alice Updated,Acme,vip,subscribed\n"
+        "alice@acme.com,Alice A,Acme,vip,subscribed\n"
+        "bob@betacorp.com,Bob B,Beta Corp,vip,subscribed\n"
+        "carol@core.io,Carol C,Core,newsletter,unsubscribed\n"
+        "alice@acme.com,Alice Updated,Acme,vip,subscribed\n"
         "not-an-email,Bad Row,Nowhere,vip,subscribed\n"
-        "eve@example.com,Eve E,Elm,vip,subscribed\n"
-        "dave@example.com,Dave D,Delta,newsletter,subscribed\n")
+        "eve@elm.com,Eve E,Elm,vip,subscribed\n"
+        "dave@delta.com,Dave D,Delta,newsletter,subscribed\n"
+        "priya@yahoo.in,Priya P,Personal,vip,subscribed\n"
+        "rahul@outlook.com,Rahul R,Personal,vip,subscribed\n"
+        "test@example.com,Test T,Fake,vip,subscribed\n"
+        "someone@mailinator.com,Disposable D,Fake,vip,subscribed\n")
     r = c.post("/api/v1/contacts/import", headers=H,
                files={"file": ("contacts.csv", io.BytesIO(csv_data.encode()), "text/csv")})
     rep = r.json(); print("import report:", rep)
     check("import added>=4", rep.get("added", 0) >= 4, str(rep))
     check("import invalid>=1", rep.get("invalid", 0) >= 1, str(rep))
     check("import duplicate handled (updated/skipped>=1)", rep.get("updated", 0) + rep.get("skipped", 0) >= 1, str(rep))
+    check("import filters personal domains", rep.get("filtered_personal") == 2, str(rep))
+    check("import filters pseudo/disposable", rep.get("filtered_pseudo") == 2, str(rep))
 
     contacts = {x["email"]: x for x in c.get("/api/v1/contacts?page_size=100", headers=H).json()["items"]}
-    check("contacts listed", {"alice@example.com", "bob@example.com", "carol@example.com"} <= set(contacts), str(list(contacts)))
+    check("contacts listed", {"alice@acme.com", "bob@betacorp.com", "carol@core.io"} <= set(contacts), str(list(contacts)))
 
     # Unsubscribe Eve -> must be excluded from audience
-    r = c.post(f"/api/v1/contacts/{contacts['eve@example.com']['id']}/unsubscribe", headers=H)
+    r = c.post(f"/api/v1/contacts/{contacts['eve@elm.com']['id']}/unsubscribe", headers=H)
     check("unsubscribe eve", r.status_code == 200, r.text[:200])
 
     # Segment vip
@@ -106,15 +112,15 @@ try:
     check("idempotent re-launch, no duplicates", stats2.get("sent") == 2, str(stats2))
 
     # Webhooks: delivered for alice, hard bounce for bob
-    r = c.post("/webhooks/generic", json={"type": "delivered", "email": "alice@example.com"})
+    r = c.post("/webhooks/generic", json={"type": "delivered", "email": "alice@acme.com"})
     check("delivery webhook ok", r.status_code == 200, r.text[:200])
-    r = c.post("/webhooks/generic", json={"type": "bounce", "email": "bob@example.com", "bounce_type": "hard", "reason": "mailbox not found"})
+    r = c.post("/webhooks/generic", json={"type": "bounce", "email": "bob@betacorp.com", "bounce_type": "hard", "reason": "mailbox not found"})
     check("bounce webhook ok", r.status_code == 200, r.text[:200])
     contacts = {x["email"]: x for x in c.get("/api/v1/contacts?page_size=100", headers=H).json()["items"]}
-    check("hard bounce suppresses bob", contacts["bob@example.com"].get("suppressed") is True, str(contacts["bob@example.com"]))
+    check("hard bounce suppresses bob", contacts["bob@betacorp.com"].get("suppressed") is True, str(contacts["bob@betacorp.com"]))
 
     # Inbound Interested/Question from alice -> agent decision + approval item
-    r = c.post("/webhooks/inbound", json={"from_email": "alice@example.com", "from_name": "Alice A",
+    r = c.post("/webhooks/inbound", json={"from_email": "alice@acme.com", "from_name": "Alice A",
         "to_email": "hello@example.com", "subject": "Re: Hi Alice",
         "body_text": "Hi, I am interested in this. How long does onboarding take?"})
     print("inbound interested:", r.status_code, r.text[:400])
@@ -133,13 +139,13 @@ try:
         check("approve draft sends", r.status_code == 200 and r.json().get("status") in ("sent", "delivered", "queued"), r.text[:300])
 
     # Inbound Unsubscribe from alice -> suppress + stop
-    r = c.post("/webhooks/inbound", json={"from_email": "alice@example.com",
+    r = c.post("/webhooks/inbound", json={"from_email": "alice@acme.com",
         "to_email": "hello@example.com", "subject": "Re: Hi Alice",
         "body_text": "Please unsubscribe me from all emails."})
     dec = (r.json().get("decision") or {}); print("inbound unsubscribe decision:", dec)
     check("unsubscribe classified", dec.get("intent") == "unsubscribe", str(dec))
     contacts = {x["email"]: x for x in c.get("/api/v1/contacts?page_size=100", headers=H).json()["items"]}
-    a = contacts["alice@example.com"]
+    a = contacts["alice@acme.com"]
     check("alice suppressed/unsubscribed after reply", a.get("suppressed") is True or a.get("consent_status") == "unsubscribed", str(a))
 
     # Analytics + dashboard reflect everything

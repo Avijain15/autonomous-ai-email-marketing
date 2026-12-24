@@ -15,8 +15,12 @@ settings the AI can talk its way around.
   (`always`, `no_reply`, `opened`, `not_opened`, `clicked`), scheduling,
   pause/resume/stop, audience preview, test sends, and personalization
   (`{{first_name}}`, `{{company}}`, any custom field).
-- **Contacts** — CSV/Excel import with validation, deduplication and an
-  added/updated/skipped/invalid report; tags, rule-based segments, consent
+- **Contacts** — CSV/Excel import with validation, deduplication, an
+  import quality filter (personal/free domains like Yahoo/Outlook/Gmail and
+  pseudo/disposable addresses like test@, example.com, Mailinator are
+  filtered out by default, toggleable per import, with per-row reasons in
+  the import report) and an added/updated/skipped/invalid/filtered report;
+  tags, rule-based segments, consent
   tracking, export.
 - **Sending** — via SMTP, Amazon SES or Brevo behind one sender interface,
   with rate limiting, exponential-backoff retries, idempotent sends (a retry

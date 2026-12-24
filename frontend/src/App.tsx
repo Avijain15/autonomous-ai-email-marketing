@@ -857,6 +857,8 @@ function ContactsPage({ canWrite }: { canWrite: boolean }) {
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
+  const [filterPersonal, setFilterPersonal] = useState(true);
+  const [filterPseudo, setFilterPseudo] = useState(true);
   const [exporting, setExporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -986,9 +988,16 @@ function ContactsPage({ canWrite }: { canWrite: boolean }) {
     setImporting(true);
     setImportReport(null);
     try {
-      const report = await api.importContacts(file);
+      const report = await api.importContacts(file, {
+        filterPersonal,
+        filterPseudo,
+      });
       setImportReport(report ?? {});
-      toast('success', `Import finished: ${fmt(report?.added)} added, ${fmt(report?.updated)} updated.`);
+      toast(
+        'success',
+        `Import finished: ${fmt(report?.added)} added, ${fmt(report?.updated)} updated` +
+          (report?.filtered ? `, ${fmt(report.filtered)} filtered out.` : '.'),
+      );
       setPage(1);
       await load();
       await loadMeta();
@@ -1114,6 +1123,29 @@ function ContactsPage({ canWrite }: { canWrite: boolean }) {
           </>
         }
       />
+      <div className={`${cardCls} mb-6 flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3`}>
+        <span className="text-sm font-medium text-slate-700">Import filter:</span>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-indigo-600"
+            checked={filterPersonal}
+            disabled={!canWrite}
+            onChange={(e) => setFilterPersonal(e.target.checked)}
+          />
+          Filter personal domains (Yahoo, Outlook, Gmail, Hotmail…)
+        </label>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-indigo-600"
+            checked={filterPseudo}
+            disabled={!canWrite}
+            onChange={(e) => setFilterPseudo(e.target.checked)}
+          />
+          Filter pseudo / disposable (test@, fake@, example.com, Mailinator…)
+        </label>
+      </div>
       {!canWrite && (
         <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           You have viewer access: you can browse and export contacts, but changes are disabled.
@@ -1127,12 +1159,26 @@ function ContactsPage({ canWrite }: { canWrite: boolean }) {
             <h2 className="font-semibold text-slate-900">Import report</h2>
             <button type="button" className={btnGhost} onClick={() => setImportReport(null)}>Dismiss</button>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
             <StatCard label="Added" value={fmt(importReport.added)} accent="text-emerald-600" />
             <StatCard label="Updated" value={fmt(importReport.updated)} />
+            <StatCard
+              label={`Filtered (${fmt(importReport.filtered_personal)} personal, ${fmt(importReport.filtered_pseudo)} pseudo)`}
+              value={fmt(importReport.filtered)}
+              accent="text-violet-600"
+            />
             <StatCard label="Skipped" value={fmt(importReport.skipped)} accent="text-amber-600" />
             <StatCard label="Invalid" value={fmt(importReport.invalid)} accent="text-red-600" />
           </div>
+          {(importReport.filtered_rows ?? []).length > 0 && (
+            <ul className="mt-4 max-h-40 space-y-1 overflow-y-auto text-sm text-violet-700">
+              {(importReport.filtered_rows ?? []).slice(0, 100).map((r, i) => (
+                <li key={i}>
+                  Row {String(r.row ?? '?')}: {r.email} — filtered ({r.reason ?? r.category})
+                </li>
+              ))}
+            </ul>
+          )}
           {(importReport.errors ?? []).length > 0 && (
             <ul className="mt-4 max-h-40 space-y-1 overflow-y-auto text-sm text-red-700">
               {(importReport.errors ?? []).slice(0, 50).map((e, i) => (

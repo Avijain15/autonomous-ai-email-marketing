@@ -243,7 +243,12 @@ REST under `/api/v1`, JWT bearer auth, OpenAPI at `/docs`:
 
 - `auth` — login, me, user management (admin).
 - `dashboard` / `analytics` — aggregate metrics + time series.
-- `contacts` — CRUD, CSV/Excel import (report: added/updated/skipped/invalid),
+- `contacts` — CRUD, CSV/Excel import (report: added/updated/skipped/invalid/
+  filtered; quality filter on by default drops personal/free domains —
+  Yahoo, Outlook, Gmail, Hotmail, iCloud, Rediffmail, any provider TLD — and
+  pseudo/disposable addresses — test@/fake@/asdf@, example.com, typo domains,
+  Mailinator/Yopmail etc.; two toggles per import, filtered rows reported
+  with reasons, role accounts like info@/sales@ kept),
   tags, segments, consent, export.
 - `campaigns` — CRUD, steps, audience preview, test send, launch/pause/
   resume/stop, per-campaign stats.

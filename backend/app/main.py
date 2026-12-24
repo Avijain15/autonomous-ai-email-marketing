@@ -17,6 +17,7 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -462,17 +463,24 @@ def contact_tags(db: Session = Depends(get_db), _: User = Depends(get_current_us
 
 
 @app.post("/api/v1/contacts/import")
-async def import_contacts(file: UploadFile = File(...), db: Session = Depends(get_db),
+async def import_contacts(file: UploadFile = File(...),
+                          filter_personal: bool = Form(True),
+                          filter_pseudo: bool = Form(True),
+                          db: Session = Depends(get_db),
                           actor: User = Depends(require_member)):
     content = await file.read()
     max_bytes = get_settings().max_upload_mb * 1024 * 1024
     if len(content) > max_bytes:
         raise HTTPException(413, f"File exceeds {get_settings().max_upload_mb} MB limit")
     try:
-        report = services.import_contacts(db, file.filename or "contacts.csv", content)
+        report = services.import_contacts(
+            db, file.filename or "contacts.csv", content,
+            filter_personal=filter_personal, filter_pseudo=filter_pseudo)
     except Exception as exc:
         raise HTTPException(422, f"Could not import file: {exc}")
-    services.audit(db, actor.email, "contacts_import", "contacts", report)
+    services.audit(db, actor.email, "contacts_import", "contacts",
+                   {k: v for k, v in report.items()
+                    if k not in {"errors", "filtered_rows"}})
     db.commit()
     return report
 
